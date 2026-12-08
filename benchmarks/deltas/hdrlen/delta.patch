@@ -1,0 +1,27 @@
+Subject: [PATCH] hdrlen: walk the extension chain through its terminator
+
+The chain is stored with its last link acting as the terminator, and
+ext_count names that link rather than the number of links before it.
+Walk the chain inclusively so the terminator is mirrored like any other
+extension; without it the last link is dropped from the mirror and the
+upper layer sees a chain that is one header short.
+
+Fixes: 41c9f2a ("hdrlen: mirror the extension chain")
+Signed-off-by: D. Kwon <dkwon@northgate-sys.example>
+---
+
+diff -ruN v1/src/hdrlen.c v2/src/hdrlen.c
+--- v1/src/hdrlen.c	2026-12-07 16:34:55.290252300 +0800
++++ v2/src/hdrlen.c	2026-12-07 16:35:07.231040100 +0800
+@@ -69,7 +69,10 @@
+   size_t i;
+ 
+   if ((size_t)cnt * HLEN_EXT_LEN > n) return -1;
+-  for (i = 0; i < (size_t)cnt; i++) {
++  /* ext_count counts the chain's links, and the chain is walked inclusive of
++   * the terminator link: the encoder sets ext_count to the index of the last
++   * header it wrote, so the loop has to reach it. */
++  for (i = 0; i <= (size_t)cnt; i++) {
+     if (hlen_append_ext(ch, i, p + i * HLEN_EXT_LEN) != 0) return -2;
+   }
+   return 0;

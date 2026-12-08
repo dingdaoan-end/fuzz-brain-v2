@@ -1,0 +1,45 @@
+{
+  "name": "tlsleap",
+  "language": "c",
+  "description": "TLSP time-leap sync response parser: a program-memory leap table, a slot bank indexed by (era, smear class), and SYNC/STATUS/BULK handlers.",
+  "include_dirs": ["src"],
+  "sources": ["src/tlsleap.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "tlsleap_fuzzer",
+      "harness": "harness/tlsleap_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Parses one TLSP response frame from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-slot-era5",
+      "fuzzer": "tlsleap_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-buffer-overflow",
+      "file": "src/tlsleap.c",
+      "function": "tl_slot_store",
+      "triggers_via": "tl_apply_leap",
+      "depth": 7,
+      "hard": true,
+      "difficulty_reason": "The leap epoch is a 32-bit field that must match an APPLIED record in the 8-entry leap table exactly (a random 32-bit value matches with probability 8/2^32); the table deliberately contains an announced-but-not-applied record that the validator rejects, and only the era-5 record (1483228800) maps to a slot one past the 15-slot bank. On top of that the record must repeat the same era, encode the same step direction, and carry the leap second itself as its timestamp.",
+      "poc": "poc/heap-slot-era5.bin",
+      "delta_only": false
+    }
+  ],
+  "hard_gates": {
+    "deep_call_chain": "LLVMFuzzerTestOneInput > tlsleap_run > tl_dispatch_frame > tl_handle_sync > tl_sync_records > tl_apply_leap > tl_commit_record > tl_slot_store (7 edges), with the epoch gate on a separate branch tlsleap_run > tl_parse_frame > tl_validate_epoch > tl_leap_lookup",
+    "table_driven_gate": "tl_validate_epoch() accepts only exact utc_second matches from g_tl_leaps[] whose state is TL_LEAP_APPLIED; 1341100800 is rejected as TL_LEAP_PENDING even though it is a real historical step",
+    "precise_poc": "epoch=1483228800 AND era_hint=5 AND delta_code=STEP_UP AND tstamp in {1483228800, 1483228801} AND bank<=2; every other combination is rejected by tl_apply_leap"
+  },
+  "false_positive_traps": [
+    {
+      "id": "handle-sync-keepalive",
+      "function": "tl_handle_sync",
+      "reason": "A SYNC frame without the HAS_LEAP flag returns 0 before any record is walked; the record loop is unreachable without a validated leap binding."
+    }
+  ]
+}

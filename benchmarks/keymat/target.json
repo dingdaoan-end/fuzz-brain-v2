@@ -1,0 +1,39 @@
+{
+  "name": "keymat",
+  "language": "c",
+  "description": "Key material store with a checksummed header, length-prefixed records, key aliasing and a digest derivation step.",
+  "include_dirs": ["src"],
+  "sources": ["src/keymat.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "keymat_fuzzer",
+      "harness": "harness/keymat_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Parses and executes a whole .kmat key store file from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-alias-uaf",
+      "fuzzer": "keymat_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-use-after-free",
+      "file": "src/keymat.c",
+      "function": "km_derive_material",
+      "triggers_via": "km_op_derive",
+      "depth": 6,
+      "hard": false,
+      "difficulty_reason": "Needs a magic+checksum-valid header and a four-record sequence: install a key, alias it, wipe the source, then derive through the alias so the shared material has already been released.",
+      "poc": "poc/heap-alias-uaf.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "material-copy-guarded",
+      "function": "km_copy_material",
+      "reason": "memcpy(dst, src, n) is preceded by n == 0, n > dst_cap and n > KM_MAX_MATERIAL checks, and the only caller allocates dst with exactly n bytes."
+    }
+  ]
+}

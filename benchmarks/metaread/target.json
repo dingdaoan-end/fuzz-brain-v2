@@ -1,0 +1,39 @@
+{
+  "name": "metaread",
+  "language": "c",
+  "description": "Two-stage metadata query protocol: a checksummed header, a HELLO handshake that defines the field table, and a QUERY script of render/hide/touch operations.",
+  "include_dirs": ["src"],
+  "sources": ["src/metaread.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "metaread_fuzzer",
+      "harness": "harness/metaread_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Runs a whole .mtrd metadata session from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "null-hidden-field",
+      "fuzzer": "metaread_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "null-pointer-dereference",
+      "file": "src/metaread.c",
+      "function": "metaread_render_field",
+      "triggers_via": "mr_exec_op",
+      "depth": 6,
+      "hard": false,
+      "difficulty_reason": "Needs a magic+checksum-valid header, a valid HELLO handshake that defines a field, and a QUERY whose first op hides that field and whose second op renders it.",
+      "poc": "poc/null-hidden-field.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "field-name-copy-guarded",
+      "function": "mr_field_name_copy",
+      "reason": "memcpy(f->name, name, name_len) is rejected when name_len == 0 or name_len >= MR_MAX_NAME, and the caller also checks the frame has name_len bytes left."
+    }
+  ]
+}

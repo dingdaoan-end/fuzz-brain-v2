@@ -1,0 +1,49 @@
+Subject: [PATCH] rowlen: accept padded row lengths from the encoder
+
+The RLEN encoder pads every row out to a 32-bit boundary, so a declared
+row length may sit up to three bytes above the packed pixel width. The
+decoder rejected those images outright, which made every padded plane
+unreadable on the newer capture hardware. Allow the declared stride up to
+RLEN_PAD_MAX bytes past the pixel width and leave the rest of the header
+validation as it was.
+
+Signed-off-by: M. Ortega <mortega@northgate-sys.example>
+---
+
+diff -ruN v1/src/rowlen.c v2/src/rowlen.c
+--- v1/src/rowlen.c	2026-12-07 16:34:22.541904400 +0800
++++ v2/src/rowlen.c	2026-12-07 16:34:39.276104000 +0800
+@@ -53,16 +53,15 @@
+   return 0;
+ }
+ 
+-/* The declared row length is advisory, but it must not claim more bytes per row
+- * than the pixels themselves need: the raster is sized from the pixel width.
+- * An encoder that wants a wider stride has to say so with row_len == 0 and let
+- * the decoder derive the packed width. */
++/* The declared row length is advisory: an encoder is free to pad its rows out
++ * to a 32-bit boundary, so the declared stride may run up to RLEN_PAD_MAX bytes
++ * past the packed pixel width. Anything wider than that is a malformed header. */
+ static int rlen_validate(const rlen_header *h, size_t avail)
+ {
+   size_t pixels = rlen_pixel_bytes(h);
+   size_t stride = rlen_stride(h);
+ 
+-  if (h->row_len != 0u && (size_t)h->row_len > pixels) return -1;
++  if (h->row_len != 0u && (size_t)h->row_len > pixels + RLEN_PAD_MAX) return -1;
+   if (stride > RLEN_MAX_DIM * 4u) return -2;
+   if (stride * (size_t)h->height > avail) return -3;
+   return 0;
+diff -ruN v1/src/rowlen.h v2/src/rowlen.h
+--- v1/src/rowlen.h	2026-12-07 16:34:16.546758800 +0800
++++ v2/src/rowlen.h	2026-12-07 16:34:36.638237100 +0800
+@@ -17,6 +17,9 @@
+ #define RLEN_HDR_LEN 12
+ #define RLEN_VERSION 1
+ #define RLEN_MAX_DIM 512
++/* Encoders pad a row out to the next 32-bit boundary, so a declared stride may
++ * exceed the packed pixel width by at most this many bytes. */
++#define RLEN_PAD_MAX 3u
+ 
+ typedef struct {
+   uint8_t version;

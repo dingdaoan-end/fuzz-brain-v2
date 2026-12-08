@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fuzzingbrain-v2"
+version = "0.1.0"
+description = "A reproduction of FuzzingBrain V2 (arXiv:2605.21779v1): a multi-agent LLM system for automated vulnerability discovery and reproduction"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Reproduction, not the original authors" }]
+keywords = ["vulnerability-detection", "fuzzing", "llm-agents", "mcp", "sanitizer"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["fastmcp>=2.0"]
+dev = ["pytest>=7", "pytest-timeout>=2"]
+all = ["fastmcp>=2.0", "pytest>=7", "pytest-timeout>=2"]
+
+[project.scripts]
+fb2 = "fb2.cli:main"
+
+[tool.setuptools]
+packages = ["fb2"]
+
+[tool.setuptools.package-data]
+fb2 = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "integration: needs a working sanitizer toolchain (WSL2, Linux, or Docker)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]

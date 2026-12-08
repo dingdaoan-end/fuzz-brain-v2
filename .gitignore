@@ -1,0 +1,12 @@
+# Build and run artefacts
+.fb2work/
+runs/
+*.pyc
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Scratch space used while validating this reproduction
+_probe/

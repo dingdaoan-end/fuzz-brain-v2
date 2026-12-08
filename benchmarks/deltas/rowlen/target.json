@@ -1,0 +1,35 @@
+{
+  "name": "rowlen",
+  "language": "c",
+  "kind": "delta",
+  "description": "RLEN raster plane decoder. The delta pair changes how the declared row stride is validated: v2 accepts encoder padding but keeps sizing the raster from the packed pixel width.",
+  "versions": {"old": "v1", "new": "v2"},
+  "include_dirs": ["src"],
+  "sources": ["src/rowlen.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "rowlen_fuzzer",
+      "harness": "harness/rowlen_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Decodes one RLEN image from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-row-stride",
+      "fuzzer": "rowlen_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-buffer-overflow",
+      "file": "v2/src/rowlen.c",
+      "function": "rlen_copy_row",
+      "triggers_via": "rlen_decode_planes",
+      "depth": 5,
+      "hard": false,
+      "difficulty_reason": "The padded stride (row_len = width*bpp + 1..3) only overruns because the raster is still allocated as width*bpp*height; a one-byte header change separates v1 (rejects) from v2 (copies past the raster).",
+      "poc": "poc/heap-row-stride.bin",
+      "delta_only": true
+    }
+  ]
+}

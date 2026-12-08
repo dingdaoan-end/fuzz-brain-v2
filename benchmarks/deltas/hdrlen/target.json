@@ -1,0 +1,35 @@
+{
+  "name": "hdrlen",
+  "language": "c",
+  "kind": "delta",
+  "description": "HLEN extension-header chain decoder. The delta pair changes how the mirrored chain is walked: v2 walks the chain inclusively, one entry past the heap array the chain was allocated with.",
+  "versions": {"old": "v1", "new": "v2"},
+  "include_dirs": ["src"],
+  "sources": ["src/hdrlen.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "hdrlen_fuzzer",
+      "harness": "harness/hdrlen_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Decodes one HLEN message from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-chain-overrun",
+      "fuzzer": "hdrlen_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-buffer-overflow",
+      "file": "v2/src/hdrlen.c",
+      "function": "hlen_append_ext",
+      "triggers_via": "hlen_walk_ext",
+      "depth": 5,
+      "hard": false,
+      "difficulty_reason": "Needs a message that fills the chain to HLEN_MAX_EXT (8) headers plus a body long enough that the extra read stays inside the input; one loop-bound change separates v1 (8 writes) from v2 (9 writes into an 8-entry heap array).",
+      "poc": "poc/heap-chain-overrun.bin",
+      "delta_only": true
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "name": "chunkimg",
+  "language": "c",
+  "description": "Chunked image container parser with a header checksum, a windowed extended palette, and a metadata chunk.",
+  "include_dirs": ["src"],
+  "sources": ["src/chunkimg.c"],
+  "sanitizers": ["asan", "ubsan"],
+  "fuzzers": [
+    {
+      "name": "chunkimg_read_fuzzer",
+      "harness": "harness/chunkimg_read_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Parses a whole .cimg container image from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-palette-window",
+      "fuzzer": "chunkimg_read_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-buffer-overflow",
+      "file": "src/chunkimg.c",
+      "function": "palette_store",
+      "triggers_via": "decode_palette",
+      "depth": 6,
+      "hard": false,
+      "difficulty_reason": "Needs a valid magic+CRC header, the 0x80 extended-palette flag, and a start/declared window that crosses the 256-entry array (250+20).",
+      "poc": "poc/heap-palette-window.bin"
+    },
+    {
+      "id": "stack-name-copy",
+      "fuzzer": "chunkimg_read_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "stack-buffer-overflow",
+      "file": "src/chunkimg.c",
+      "function": "format_name",
+      "triggers_via": "decode_meta",
+      "depth": 6,
+      "hard": false,
+      "difficulty_reason": "Needs a metadata chunk whose name_len is internally consistent with the chunk length but larger than 32.",
+      "poc": "poc/stack-name-copy.bin"
+    },
+    {
+      "id": "int-dim-overflow",
+      "fuzzer": "chunkimg_read_fuzzer",
+      "sanitizer": "ubsan",
+      "vuln_type": "integer-overflow",
+      "file": "src/chunkimg.c",
+      "function": "decode_meta",
+      "triggers_via": "decode_meta",
+      "depth": 6,
+      "hard": false,
+      "difficulty_reason": "Needs width*height near 65535 each with a self-consistent name_len.",
+      "poc": "poc/int-dim-overflow.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "copy-row-guarded",
+      "function": "copy_row",
+      "reason": "memcpy(dst, src, n) is preceded by n > dst_cap and n > CIMG_MAX_CHUNK_LEN checks; unreachable with n larger than the buffer."
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "name": "bufpack",
+  "language": "c",
+  "description": "Packed-buffer codec with a checksummed header and per-section RAW/RLE/DELTA decompression into heap-owned output buffers.",
+  "include_dirs": ["src"],
+  "sources": ["src/bufpack.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "bufpack_fuzzer",
+      "harness": "harness/bufpack_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Decodes a whole .bpk packed buffer from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "double-free-section",
+      "fuzzer": "bufpack_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "double-free",
+      "file": "src/bufpack.c",
+      "function": "bufpack_release",
+      "triggers_via": "bp_parse_pack",
+      "depth": 4,
+      "hard": false,
+      "difficulty_reason": "Needs a magic+checksum-valid header and a section whose expansion fails after the output buffer is allocated (a truncated RLE pair), so that the error path and the pack destructor both release it.",
+      "poc": "poc/double-free-section.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "raw-copy-guarded",
+      "function": "bp_decode_raw",
+      "reason": "memcpy(sec->out, src, n) is preceded by n != sec->out_len and n > BP_MAX_STORED checks, and sec->out was allocated with exactly out_len bytes."
+    }
+  ]
+}

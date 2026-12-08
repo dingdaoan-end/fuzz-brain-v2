@@ -1,0 +1,39 @@
+{
+  "name": "fmtlog",
+  "language": "c",
+  "description": "Configurable log formatter: a checksummed bundle carries a severity table, a line template and a batch of events rendered through that template.",
+  "include_dirs": ["src"],
+  "sources": ["src/fmtlog.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "fmtlog_fuzzer",
+      "harness": "harness/fmtlog_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Parses a whole .flog bundle and renders every event from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "format-template",
+      "fuzzer": "fmtlog_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "format-string",
+      "file": "src/fmtlog.c",
+      "function": "fmtlog_render",
+      "triggers_via": "fl_emit_event",
+      "depth": 5,
+      "hard": false,
+      "difficulty_reason": "Needs a magic+checksum-valid bundle whose formatting profile carries a %n conversion in the line template, plus an event with a zero-length message so the message buffer is a one-byte heap allocation.",
+      "poc": "poc/format-template.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "text-copy-guarded",
+      "function": "fl_copy_text",
+      "reason": "memcpy(dst, src, n) is rejected when n hits the destination capacity or exceeds FL_MAX_TMPL, and callers check the remaining input holds n bytes."
+    }
+  ]
+}

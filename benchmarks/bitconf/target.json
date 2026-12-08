@@ -1,0 +1,46 @@
+{
+  "name": "bitconf",
+  "language": "c",
+  "description": "BCAP capability negotiation endpoint: a 16-byte trailer digest gate, a capability mirror, and a handler table keyed on message flag bits.",
+  "include_dirs": ["src"],
+  "sources": ["src/bitconf.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "bitconf_fuzzer",
+      "harness": "harness/bitconf_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Dispatches one BCAP message from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "heap-cell-overrun",
+      "fuzzer": "bitconf_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "heap-buffer-overflow",
+      "file": "src/bitconf.c",
+      "function": "bc_cell_write_ext",
+      "triggers_via": "bc_handle_caps_ext",
+      "depth": 7,
+      "hard": true,
+      "difficulty_reason": "BC_CAP_EXT and BC_CTL_MODE are both 0x0040, so a CONTROL message that selects an authoritative mode byte also matches the capability-extension handler; that handler mirrors 12-byte extended cells while bc_pool_cell_bytes() sized the mirror with 8-byte base cells for a CONTROL class message. Reaching dispatch at all requires the 16-byte four-lane trailer digest over header+body to be exactly right, which random mutation breaks at the first byte it touches.",
+      "poc": "poc/heap-cell-overrun.bin",
+      "delta_only": false
+    }
+  ],
+  "hard_gates": {
+    "deep_call_chain": "LLVMFuzzerTestOneInput > bitconf_run > bc_dispatch > bc_handle_caps_ext > bc_walk_blocks > bc_mirror_commit > bc_render_cell > bc_cell_write_ext (7 edges), with the digest gate on a separate branch bitconf_run > bc_parse_message > bc_verify_digest > bc_digest",
+    "bit_collision": "BC_CAP_EXT (capability class, extended cell layout) and BC_CTL_MODE (control class, authoritative mode) are both 1u << 6; bc_resolve_handler() scans the table in order and returns the caps.ext entry for a control message, so the handler runs on a body it was not written for",
+    "checksum_gate": "bc_verify_digest() recomputes the four-lane digest over header+body and compares it with the 16-byte trailer; bc_digest() is fully specified in the source",
+    "precise_poc": "class=CONTROL, flags=0x0040, n_blocks>=1, a body that parses as that many capability blocks (blen>=2), plus a matching 16-byte digest; the last 12-byte cell always ends four bytes past the 8-byte-per-cell mirror"
+  },
+  "false_positive_traps": [
+    {
+      "id": "caps-ext-same-class",
+      "function": "bc_handle_caps_ext",
+      "reason": "For a genuine CAPS message the same handler is safe: bc_pool_cell_bytes() gives it 12-byte cells because the class is BC_CLASS_CAPS. Only the misrouted control message under-allocates."
+    }
+  ]
+}

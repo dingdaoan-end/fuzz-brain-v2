@@ -1,0 +1,39 @@
+{
+  "name": "intdiv",
+  "language": "c",
+  "description": "Throughput calculator: a checksummed metrics bundle of byte-count/duration samples folded into a window whose bits-per-second rate is derived by division.",
+  "include_dirs": ["src"],
+  "sources": ["src/intdiv.c"],
+  "sanitizers": ["ubsan"],
+  "fuzzers": [
+    {
+      "name": "intdiv_fuzzer",
+      "harness": "harness/intdiv_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Parses a whole .rtcl metrics bundle and computes the window rate from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "div-zero-window",
+      "fuzzer": "intdiv_fuzzer",
+      "sanitizer": "ubsan",
+      "vuln_type": "integer-divide-by-zero",
+      "file": "src/intdiv.c",
+      "function": "intdiv_compute_rate",
+      "triggers_via": "rd_seal_window",
+      "depth": 5,
+      "hard": false,
+      "difficulty_reason": "Needs a magic+checksum-valid bundle whose samples all pass per-sample validation with a zero duration, leaving the window's summed duration at zero when the rate is computed.",
+      "poc": "poc/div-zero-window.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "sample-multiply-widened",
+      "function": "rd_seal_window",
+      "reason": "The byte-time product used for the rate is widened to uint64_t before scaling by 1000, so it cannot wrap at 32 bits; only the divisor is attacker-influenced."
+    }
+  ]
+}

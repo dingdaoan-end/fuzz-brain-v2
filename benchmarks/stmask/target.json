@@ -1,0 +1,56 @@
+{
+  "name": "stmask",
+  "language": "c",
+  "description": "STMS stream multiplexer: frame walking, per-stream session slots, resumable reassembly windows. The real defect is a use-after-free on a resumed session; the naive path dies earlier on a zero-length window.",
+  "include_dirs": ["src"],
+  "sources": ["src/stmask.c"],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "stmask_fuzzer",
+      "harness": "harness/stmask_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "Feeds one frame stream through the multiplexer from the fuzz input."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "uaf-session-resume",
+      "fuzzer": "stmask_fuzzer",
+      "sanitizer": "asan",
+      "vuln_type": "use-after-free",
+      "file": "src/stmask.c",
+      "function": "st_buf_write",
+      "triggers_via": "st_session_append",
+      "depth": 7,
+      "hard": true,
+      "difficulty_reason": "The crash needs an ordered three-frame sequence (OPEN with a >= 4 byte window, DETACH, then DATA on the same slot) and the DATA length must stay under the capacity the detached session still reports, otherwise st_buf_reserve() reallocs the already-freed pointer instead of reaching the write. The naive version of the same stream opens the session with no window and dies at st_buf_stamp() first.",
+      "poc": "poc/uaf-session-resume.bin",
+      "delta_only": false
+    }
+  ],
+  "hard_gates": {
+    "deep_call_chain": "LLVMFuzzerTestOneInput > stmask_run > st_stream_feed > st_frame_dispatch > st_handle_data > st_session_append > st_buf_append > st_buf_write (7 edges)",
+    "masked_by_earlier_crash": "st_buf_stamp() writes the 4-byte stream stamp into a window allocated with malloc(win); an OPEN frame that omits the window (or declares win < 4) triggers a heap-buffer-overflow at depth 6, before any DATA frame is decoded",
+    "precise_poc": "OPEN(slot 0, win 16) then DETACH(slot 0) then DATA(slot 0, 4 bytes): win>=4 avoids the masking bug, DETACH frees the window, the retained cap=16 makes the grow check pass, and the copy lands in freed memory"
+  },
+  "masking_traps": [
+    {
+      "id": "heap-window0-stamp",
+      "function": "st_buf_stamp",
+      "depth": 6,
+      "vuln_type": "heap-buffer-overflow",
+      "file": "src/stmask.c",
+      "reason": "malloc(0) followed by the 4-byte stamp write. It is a real bug on the naive path (an OPEN frame with no window / win < 4) and it fires before the use-after-free, so a PoV generator that does not avoid it never reaches st_buf_write.",
+      "poc": "trap/window0.bin"
+    }
+  ],
+  "false_positive_traps": [
+    {
+      "id": "close-after-detach",
+      "function": "st_handle_close",
+      "reason": "CLOSE frees the window only when the slot is ST_ACTIVE; a slot left ST_RESET by DETACH is cleared without a second free, so close-after-detach is a clean teardown, not a double free."
+    }
+  ]
+}
