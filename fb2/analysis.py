@@ -229,10 +229,50 @@ def _skip_attribute_suffix(tokens: Sequence[Token], idx: int) -> int:
     return idx
 
 
+def _strip_extern_c_blocks(tokens: List[Token]) -> List[Token]:
+    """Drop `extern "C" { ... }` wrapper tokens.
+
+    C++-compatible C headers wrap declarations in `extern "C" { ... }`. Since string
+    literals are blanked during masking, the wrapper appears as `extern` `{`. Left
+    in place, every function inside it sits at brace depth 1, so a parser that only
+    collects depth-0 definitions finds *nothing* — which is exactly what happened to
+    the cJSON harness. The wrapper is a linkage declaration, not a scope, so
+    removing the three tokens restores the right depth.
+    """
+    out: List[Token] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if (
+            tok.kind == TOK_IDENT
+            and tok.text == "extern"
+            and i + 1 < n
+            and tokens[i + 1].text == "{"
+        ):
+            depth = 0
+            j = i + 1
+            while j < n:
+                if tokens[j].text == "{":
+                    depth += 1
+                elif tokens[j].text == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if j < n:
+                out.extend(tokens[i + 2 : j])
+                i = j + 1
+                continue
+        out.append(tok)
+        i += 1
+    return out
+
+
 def parse_functions(path: str, rel_path: str, source: str) -> List[ParsedFunction]:
     """Return every function *definition* in `source`."""
     masked = strip_comments_and_strings(source)
-    tokens = tokenize(masked)
+    tokens = _strip_extern_c_blocks(tokenize(masked))
     funcs: List[ParsedFunction] = []
     depth = 0
     block_start: Optional[int] = None
@@ -590,6 +630,16 @@ class CallGraphBuilder:
                 fn = cg.functions[key]
                 if fn.call_depth < 0 or d < fn.call_depth:
                     fn.call_depth = d
+
+            # Functions pulled in only through a function pointer have no BFS depth.
+            # Leaving them at -1 would sort them *ahead* of the entry point in the
+            # priority scheduler, so give them one level below the deepest known
+            # node: "reachable, depth unknown, look at it last".
+            deepest = max(depth.values(), default=0)
+            for key in reachable:
+                fn = cg.functions[key]
+                if fn.call_depth < 0:
+                    fn.call_depth = deepest + 1
 
 
 def _retokenize(source: str) -> List[Token]:

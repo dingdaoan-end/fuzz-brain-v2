@@ -203,7 +203,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
-    projects = discover_projects(args.bench_root)
+    projects = discover_projects(args.bench_root, exclude=("ossfuzz",))
     if args.targets:
         wanted = {t.strip() for t in args.targets.split(",") if t.strip()}
         projects = [p for p in projects if p.name in wanted]

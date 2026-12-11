@@ -1,0 +1,33 @@
+{
+  "name": "libyaml",
+  "language": "c",
+  "kind": "full",
+  "description": "libyaml 的 YAML 解析器，使用 OSS-Fuzz 官方 harness 与该项目的官方字典构建。真实上游项目，不是预置缺陷的合成目标。",
+  "build": {
+    "script": "build.sh",
+    "engine_kind": "libfuzzer",
+    "output_driver": "driver",
+    "output_engine": "engine",
+    "output_trace": "trace",
+    "timeout_seconds": 900,
+    "cc": "/usr/bin/clang-21",
+    "cxx": "/usr/bin/clang-21",
+    "cflags": ["--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15"]
+  },
+  "include_dirs": [
+    "upstream/libyaml/src",
+    "upstream/libyaml/include"
+  ],
+  "sources": [],
+  "sanitizers": ["asan"],
+  "fuzzers": [
+    {
+      "name": "libyaml_parser_fuzzer",
+      "harness": "harness/libyaml_parser_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "seeds",
+      "purpose": "把整个输入当作一个 YAML 文档流，用 yaml_parser_parse 逐事件解析"
+    }
+  ],
+  "bugs": []
+}

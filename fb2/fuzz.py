@@ -278,6 +278,46 @@ class BugSpec:
 
 
 @dataclass
+class BuildScript:
+    """A custom build, for targets that are real projects rather than loose files.
+
+    OSS-Fuzz builds every project through a `build.sh`. A library like libyaml
+    cannot be compiled by handing its sources to the compiler along with a harness:
+    it has a configure step, generated headers, and a static library to link. This
+    describes that contract so the DAST layer can drive either kind of target.
+
+    The script receives (absolute paths, already translated for the backend):
+
+        FB_SRC        project source root
+        FB_OUT        output directory
+        FB_CC         C compiler
+        FB_CXX        C++ compiler
+        FB_SANITIZER  asan | ubsan | msan
+        FB_ENGINE     libfuzzer | builtin | none
+        FB_RUNTIME    this repository's runtime/ directory
+        FB_HARNESS    the harness source named in the fuzzer entry
+
+    and must produce `$FB_OUT/driver` (required), optionally `$FB_OUT/engine` and
+    `$FB_OUT/trace`.
+    """
+
+    script: str
+    output_driver: str = "driver"
+    output_engine: str = "engine"
+    output_trace: str = "trace"
+    engine_kind: str = "builtin"
+    timeout_seconds: int = 1800
+    #: Toolchain the project needs. A real OSS-Fuzz project is built with clang,
+    #: and on this host clang additionally needs --gcc-install-dir to find
+    #: libstdc++ for libFuzzer. Declaring it in the manifest keeps the CLI to one
+    #: command instead of forcing the caller to remember three flags.
+    cc: str = ""
+    cxx: str = ""
+    cflags: List[str] = field(default_factory=list)
+    extra_env: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Project:
     """A benchmark target: sources, harnesses, ground truth (evaluation only).
 
@@ -300,6 +340,8 @@ class Project:
     versions: Dict[str, str] = field(default_factory=dict)
     manifest_path: str = ""
     base_root: str = ""
+    #: When set, the target is built by a script rather than by the compiler directly.
+    build: Optional[BuildScript] = None
 
     def __post_init__(self) -> None:
         if not self.base_root:
@@ -392,14 +434,28 @@ class Project:
             description=data.get("description", ""),
             versions=dict(data.get("versions", {})),
             manifest_path=os.path.abspath(path),
+            build=_parse_build(data.get("build")),
         )
 
 
-def discover_projects(root: str) -> List[Project]:
-    """Find every target.json under `root` (one directory per target)."""
+def discover_projects(root: str, exclude: Sequence[str] = ()) -> List[Project]:
+    """Find every target.json under `root` (one directory per target).
+
+    ``exclude`` skips directories whose name matches, so the synthetic benchmark
+    corpus and the real OSS-Fuzz projects can live under one root without being
+    mixed together — they answer different questions and must not be averaged.
+    """
+    skip = {e.strip("/").lower() for e in exclude}
     found: List[Project] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "_probe")
+        keep = []
+        for d in sorted(dirnames):
+            if d.startswith(".") or d == "_probe":
+                continue
+            if skip and d.lower() in skip:
+                continue
+            keep.append(d)
+        dirnames[:] = keep
         if "target.json" in filenames:
             try:
                 found.append(Project.load(os.path.join(dirpath, "target.json")))
@@ -602,6 +658,25 @@ def parse_crash(
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
 
+def _parse_build(raw) -> Optional[BuildScript]:
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        return BuildScript(script=raw)
+    return BuildScript(
+        script=raw["script"],
+        output_driver=raw.get("output_driver", "driver"),
+        output_engine=raw.get("output_engine", "engine"),
+        output_trace=raw.get("output_trace", "trace"),
+        engine_kind=raw.get("engine_kind", "builtin"),
+        timeout_seconds=int(raw.get("timeout_seconds", 1800)),
+        cc=raw.get("cc", ""),
+        cxx=raw.get("cxx", ""),
+        cflags=list(raw.get("cflags", [])),
+        extra_env=dict(raw.get("extra_env", {})),
+    )
+
+
 @dataclass
 class BuildArtifacts:
     fuzzer: str
@@ -613,6 +688,8 @@ class BuildArtifacts:
     log: str = ""
     ok: bool = True
     error: str = ""
+    #: "builtin" (this repo's engine) or "libfuzzer" (a real libFuzzer binary).
+    engine_kind: str = "builtin"
 
 
 class TargetBuilder:
@@ -749,6 +826,12 @@ class TargetBuilder:
                 error=unsupported,
             )
 
+        # A real project (libyaml, cJSON, …) is built by its own script, because it
+        # needs a configure step and a static library; a benchmark target is built
+        # by handing the compiler its sources. Same artifacts either way.
+        if project.build is not None:
+            return self._build_via_script(project, fuzzer, sanitizer, build_dir)
+
         includes: List[str] = []
         for inc in project.include_dirs:
             includes.extend(["-I", project.abs(inc)])
@@ -870,6 +953,121 @@ class TargetBuilder:
             return os.path.exists(path)
         res = self.runner.run(["test", "-f", path], timeout=30)
         return res.ok
+
+    # -- script-driven build (real OSS-Fuzz projects) -----------------------
+    def _build_via_script(
+        self, project: Project, fuzzer: FuzzerSpec, sanitizer: str, build_dir: str
+    ) -> BuildArtifacts:
+        assert project.build is not None
+        spec = project.build
+        r = self.runner
+        out_dir = os.path.join(build_dir, "out")
+        os.makedirs(out_dir, exist_ok=True)
+        script = project.abs(spec.script)
+        if not os.path.exists(script):
+            return BuildArtifacts(
+                fuzzer=fuzzer.name, sanitizer=sanitizer, driver="", engine=None,
+                trace=None, build_dir=build_dir, ok=False,
+                error=f"build script not found: {spec.script}",
+            )
+
+        cc = spec.cc or self.settings.cc
+        cxx = spec.cxx or cc
+        cflags = list(spec.cflags) or list(self.settings.extra_cflags)
+        engine_kind = self._engine_for(project, spec, cc, cflags)
+        env = {
+            "FB_SRC": r.translate(project.root),
+            "FB_OUT": r.translate(out_dir),
+            "FB_CC": cc,
+            "FB_CXX": cxx,
+            "FB_SANITIZER": sanitizer,
+            "FB_ENGINE": engine_kind,
+            "FB_RUNTIME": r.translate(RUNTIME_DIR),
+            "FB_HARNESS": r.translate(project.abs(fuzzer.harness)),
+            "FB_MANIFEST_DIR": r.translate(project.base_root),
+        }
+        env.update(spec.extra_env)
+
+        artifacts = BuildArtifacts(
+            fuzzer=fuzzer.name, sanitizer=sanitizer, driver="", engine=None,
+            trace=None, build_dir=build_dir, engine_kind=engine_kind,
+        )
+        command = ["bash", script]
+        res = r.run(command, timeout=spec.timeout_seconds, env=env,
+                    cwd=project.root)
+        artifacts.log = (
+            "$ " + " ".join(command) + "\n"
+            + "  env: " + " ".join(f"{k}={v}" for k, v in sorted(env.items())) + "\n"
+            + res.combined(12000)
+        )
+        if not res.ok:
+            artifacts.ok = False
+            artifacts.error = (
+                f"build script failed (rc={res.returncode})\n{res.combined(4000)}"
+            )
+            return artifacts
+
+        def produced(name: str) -> str:
+            path = os.path.join(out_dir, name)
+            return r.translate(path) if self._exists(path) else ""
+
+        artifacts.driver = produced(spec.output_driver)
+        artifacts.engine = produced(spec.output_engine) or None
+        artifacts.trace = produced(spec.output_trace) or None
+        if not artifacts.driver:
+            artifacts.ok = False
+            artifacts.error = (
+                f"build script did not produce {spec.output_driver!r} in the output "
+                f"directory; last log:\n{res.combined(2000)}"
+            )
+        return artifacts
+
+    def _engine_for(
+        self,
+        project: Project,
+        spec: BuildScript,
+        cc: str = "",
+        cflags: Optional[List[str]] = None,
+    ) -> str:
+        """Which fuzz engine the build should produce."""
+        want = self.settings.fuzz_engine
+        if want == "none":
+            return "none"
+        if want == "builtin":
+            return "builtin"
+        # `libfuzzer` explicitly, or `auto`: use libFuzzer when the compiler can
+        # actually build one. Probing beats assuming, because a missing libstdc++
+        # link path makes clang unable to build libFuzzer binaries.
+        if want == "libfuzzer":
+            return "libfuzzer" if self.libfuzzer_available(cc, cflags) else "builtin"
+        return "libfuzzer" if self.libfuzzer_available(cc, cflags) else "builtin"
+
+    def libfuzzer_available(
+        self, cc: str = "", cflags: Optional[List[str]] = None
+    ) -> bool:
+        """Can this compiler link a `-fsanitize=fuzzer` binary right now?"""
+        cc = cc or self.settings.cc
+        cflags = list(cflags) if cflags is not None else list(self.settings.extra_cflags)
+        key = "__libfuzzer__:" + cc + ":" + " ".join(cflags)
+        cached = self._probe_cache.get(key)
+        if cached is not None:
+            return cached == "yes"
+        probe_dir = os.path.join(self.work_root, "_toolchain")
+        os.makedirs(probe_dir, exist_ok=True)
+        src = os.path.join(probe_dir, "probe_fuzzer.c")
+        out = os.path.join(probe_dir, "probe_fuzzer")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(
+                "#include <stdint.h>\n#include <stddef.h>\n"
+                "int LLVMFuzzerTestOneInput(const uint8_t*d, size_t s)"
+                "{(void)d;(void)s;return 0;}\n"
+            )
+        argv = [cc, "-fsanitize=fuzzer,address", "-g", src, "-o", out]
+        argv.extend(cflags)
+        res = self.runner.run(argv, timeout=180)
+        ok = res.ok and self._exists(out)
+        self._probe_cache[key] = "yes" if ok else "no"
+        return ok
 
 
 # --------------------------------------------------------------------------
@@ -1035,6 +1233,7 @@ class FuzzEngine:
         seconds: int,
         max_len: int = 4096,
         seed: Optional[int] = None,
+        dict_path: Optional[str] = None,
     ) -> FuzzResult:
         engine = self.available()
         if engine == "none" or not artifacts.engine:
@@ -1047,14 +1246,28 @@ class FuzzEngine:
             artifacts.build_dir, "crashes", f"round-{int(time.time()*1000)%1000000}"
         )
         os.makedirs(artifact_dir, exist_ok=True)
-        argv = [
-            artifacts.engine,
-            self.runner.translate(corpus_dir),
-            f"-max_total_time={int(seconds)}",
-            f"-max_len={int(max_len)}",
-            f"-artifact_dir={self.runner.translate(artifact_dir)}",
-            f"-seed={seed if seed is not None else self.settings.seed}",
-        ]
+        real_libfuzzer = artifacts.engine_kind == "libfuzzer"
+        if real_libfuzzer:
+            # libFuzzer names its flags differently: it takes the corpus as a
+            # positional argument and writes crashes to -artifact_prefix.
+            argv = [
+                artifacts.engine,
+                self.runner.translate(corpus_dir),
+                f"-max_total_time={int(seconds)}",
+                f"-max_len={int(max_len)}",
+                f"-artifact_prefix={self.runner.translate(artifact_dir)}/",
+            ]
+            if dict_path:
+                argv.append(f"-dict={self.runner.translate(dict_path)}")
+        else:
+            argv = [
+                artifacts.engine,
+                self.runner.translate(corpus_dir),
+                f"-max_total_time={int(seconds)}",
+                f"-max_len={int(max_len)}",
+                f"-artifact_dir={self.runner.translate(artifact_dir)}",
+                f"-seed={seed if seed is not None else self.settings.seed}",
+            ]
         res = self.runner.run(
             argv,
             timeout=seconds + 60,
@@ -1072,6 +1285,13 @@ class FuzzEngine:
             crashes=crashes,
             ok=res.returncode == 0 or bool(crashes),
         )
+        if real_libfuzzer:
+            m = re.search(r"DONE\s+cov:\s*(\d+)", log)
+            if m:
+                fuzz.coverage = int(m.group(1))
+            m = re.search(r"Done (\d+) runs", log)
+            if m:
+                fuzz.iterations = int(m.group(1))
         # The engine prints stats at start and at the end; take the last complete line.
         for line in reversed(log.splitlines()):
             m = re.search(r"iters=(\d+) cov=(\d+) corpus=(\d+)", line)
@@ -1084,14 +1304,20 @@ class FuzzEngine:
                 fuzz.coverage = int(m.group(1))
         return fuzz
 
+    #: libFuzzer writes one file per finding, named after what it found.
+    _ARTIFACT_PREFIXES = ("crash-", "timeout-", "oom-", "leak-", "slow-unit-")
+
     def _collect(self, artifact_dir: str) -> List[str]:
+        def interesting(name: str) -> bool:
+            return name.startswith(self._ARTIFACT_PREFIXES)
+
         if self.runner.name == "local":
             if not os.path.isdir(artifact_dir):
                 return []
             return [
                 os.path.join(artifact_dir, n)
                 for n in sorted(os.listdir(artifact_dir))
-                if n.startswith("crash-")
+                if interesting(n)
             ]
         res = self.runner.run(
             ["bash", "-lc", f"ls -1 {shlex.quote(self.runner.translate(artifact_dir))} 2>/dev/null || true"],
@@ -1099,7 +1325,7 @@ class FuzzEngine:
         )
         out = []
         for name in res.stdout.split():
-            if name.startswith("crash-"):
+            if interesting(name):
                 out.append(os.path.join(artifact_dir, name))
         return out
 

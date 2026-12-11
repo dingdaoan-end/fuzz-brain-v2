@@ -1,0 +1,39 @@
+{
+  "name": "cjson-1.7.17",
+  "language": "c",
+  "kind": "full",
+  "description": "cJSON v1.7.17 —— 用于版本对比的旧版本目标：验证同一套管线可以在不同上游版本上构建并 fuzz。本环境未在其中确认任何已知 CVE（CVE-2023-50471 的触发条件比预期苛刻，60 秒 fuzz 与手工深层嵌套输入都未命中），因此不声明 ground truth。",
+  "build": {
+    "script": "../cjson/build.sh",
+    "engine_kind": "libfuzzer",
+    "output_driver": "driver",
+    "output_engine": "engine",
+    "output_trace": "trace",
+    "timeout_seconds": 600,
+    "cc": "/usr/bin/clang-21",
+    "cxx": "/usr/bin/clang-21",
+    "cflags": [
+      "--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15"
+    ],
+    "extra_env": {
+      "CJSON_TAG": "v1.7.17"
+    }
+  },
+  "include_dirs": [
+    "upstream/cjson-v1.7.17"
+  ],
+  "sources": [],
+  "sanitizers": [
+    "asan"
+  ],
+  "fuzzers": [
+    {
+      "name": "cjson_read_fuzzer",
+      "harness": "../cjson/harness/cjson_read_fuzzer.c",
+      "entry": "LLVMFuzzerTestOneInput",
+      "seed_corpus": "../cjson/seeds",
+      "purpose": "按 4 字节开关解析 JSON，再走 PrintUnformatted —— CVE-2023-50471 的触发点"
+    }
+  ],
+  "bugs": []
+}

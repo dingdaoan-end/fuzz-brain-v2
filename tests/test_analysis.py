@@ -90,6 +90,34 @@ class TestParsing:
         src = "typedef int (*cb)(int);\nint h(void) { return 1; }\n"
         assert [f.name for f in parse_functions("x.c", "x.c", src)] == ["h"]
 
+    def test_extern_c_block_does_not_hide_functions(self):
+        """C++-compatible headers wrap everything in `extern "C" { }`.
+
+        Left in place, the wrapper puts every definition at brace depth 1 and a
+        depth-0 parser finds nothing — which silently made the cJSON harness
+        unreachable (1129 functions found, 0 reachable).
+        """
+        src = textwrap.dedent(
+            """
+            #ifdef __cplusplus
+            extern "C" {
+            #endif
+
+            int inner(int x) { return x + 1; }
+            static int helper(int y) { return inner(y); }
+
+            #ifdef __cplusplus
+            }
+            #endif
+            """
+        )
+        names = {f.name for f in parse_functions("x.c", "x.c", src)}
+        assert names == {"inner", "helper"}
+
+    def test_extern_declaration_without_a_block_is_untouched(self):
+        src = "extern int g(void);\nint h(void) { return g(); }\n"
+        assert [f.name for f in parse_functions("x.c", "x.c", src)] == ["h"]
+
 
 class TestCalls:
     def test_direct_calls_exclude_keywords(self):

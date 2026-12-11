@@ -10,7 +10,7 @@ and Reproduction**（Sheng, Chen, Xu, Zhu, Huang — Texas A&M，
 去攻击它们，最后写出有可复现崩溃输入支撑的漏洞报告。
 
 ```
-论文 §3 机制  →  fb2/ + runtime/  →  127 项测试，含真实 ASan 崩溃
+论文 §3 机制  →  fb2/ + runtime/  →  140 项测试，含真实 ASan 崩溃
 ```
 
 > **看数字之前请先读这段。** AIxCC Final Challenge 数据集未公开，构建环境里也没有任何
@@ -89,7 +89,7 @@ selftest: PASS
 fb2/                 系统本体（16 个模块，无必需第三方依赖）
 runtime/             C 侧：输入驱动、覆盖引导引擎、函数追踪
 benchmarks/          11 个目标 / 13 处预置缺陷，含 2 组 delta 配对
-tests/               127 项测试：单元、解析器、调度器、崩溃解析、端到端
+tests/               140 项测试：单元、解析器、调度器、崩溃解析、端到端
 scripts/             evaluate.py（RQ1/RQ3）、recompute.py、corpus_table.py
 docs/                PLAN、ARCHITECTURE、REPRODUCTION_MATRIX、DEVIATIONS、RESULTS、PAPER_NOTES
 paper/               论文原件与抽取出的文本
@@ -101,9 +101,41 @@ runs/                生成的产物
 | 层级 | 目标 | 状态 |
 |---|---|---|
 | L1 机制 | §3/§4 的每个机制都存在且按描述接线 | **完成**——见 `docs/REPRODUCTION_MATRIX.md` |
-| L2 可执行 | 端到端能跑，产出经 sanitizer 验证的崩溃 | **完成**——127 项测试、真实 ASan 报告 |
+| L2 可执行 | 端到端能跑，产出经 sanitizer 验证的崩溃 | **完成**——140 项测试、真实 ASan 报告 |
 | L3 行为 | 消融排序与论文的结论一致 | **在 AFC-L 上完成**——见下表 |
 | L4 数值 | 论文 Table 3 / Figure 7 的具体数字 | **不做此主张**——数据集不可得 |
+
+## 在真实 OSS-Fuzz 项目上测试
+
+`benchmarks/ossfuzz/` 接入了两个真实上游项目，用**官方 fuzz harness** 与**真实 libFuzzer** 构建：
+
+| 项目 | 上游 | harness |
+|---|---|---|
+| `libyaml` | yaml/libyaml | `libyaml_parser_fuzzer.c`（论文 §3.2 的 SP 示例正是 libpng/libyaml 这一类解析器） |
+| `cJSON` | DaveGamble/cJSON | `cjson_read_fuzzer.c`（cJSON 出现在论文 §5.5 的零日表格里） |
+
+```bash
+python scripts/ossfuzz.py --seconds 300 --scan     # 构建 + fuzz + 完整 agent 管线
+```
+
+实测（单核，每个项目 5 分钟、分 5 轮）：
+
+| 项目 | 引擎 | 总执行次数 | 峰值覆盖 | 崩溃 |
+|---|---|---|---|---|
+| `cjson` | libFuzzer | 4,306,272 | 329 | 0 |
+| `cjson-1.7.17` | libFuzzer | 4,030,855 | 327 | 0 |
+| `libyaml` | libFuzzer | 764,909 | 1591 | 0 |
+| **合计** | | **9,102,036** | | **0** |
+
+**没有发现新漏洞，也不声称有。** 这两个项目被 OSS-Fuzz 持续 fuzz 多年，Google 每天在上面跑
+数十亿次执行；单核几分钟得到"没有崩溃"是预期结果。这里能证明的是**管线能在真实项目上工作**
+（克隆、按 sanitizer 构建、静态分析出真实函数、Direction/SP/Verifier/PoV 全跑），
+不是**检出能力**——后者由下面的合成语料承担，那里有答案可对。
+
+接入真实项目时踩到一个必须修对的问题：如果静态库只用 `-fsanitize=address` 构建，
+libFuzzer 只能看到 harness 一个编译单元的覆盖，实测 `cov=4`，**等于盲跑**；给整个项目加上
+`-fsanitize=fuzzer-no-link` 后同一目标涨到 **1400+**。细节见
+[`benchmarks/ossfuzz/README.md`](benchmarks/ossfuzz/README.md)。
 
 ## 消融实验（RQ3）
 

@@ -24,7 +24,7 @@ END = "<!-- END CORPUS TABLE -->"
 
 
 def render(bench_root: str) -> str:
-    projects = discover_projects(bench_root)
+    projects = discover_projects(bench_root, exclude=("ossfuzz",))
     lines = [
         BEGIN,
         "",

@@ -167,13 +167,15 @@ full-scan 加 2 组 delta 配对。这个差额是刻意的：九个目标里有
 
 | 门禁 | 结果 | 证据 |
 |---|---|---|
-| G1 单元测试 | **通过** —— 127 项 | `python -m pytest tests -q` → `127 passed` |
+| G1 单元测试 | **通过** —— 140 项 | `python -m pytest tests -q` → `140 passed` |
 | G2 每个目标在 `-Wall -Wextra` 下零警告编译 | **通过** —— 11/11，含 2 组 delta 配对 | `python -m fb2 selftest <t>` 内联构建，另有 `_probe/bench_a_check.sh`、`_probe/bench_b_check.sh` |
 | G3 每个 ground truth PoV 崩在**指定**函数 | **通过** —— 13/13，且两组 delta 的 PoV 崩 `v2`、对 `v1` 无害 | `fb2 selftest` 打印 `crashed=True … top=<预设函数> OK` / `differential … v1=clean v2=True OK`；`tests/test_integration.py` 断言同一件事 |
 | G4 一次完整端到端扫描达到 `is_real=true` | **通过** | `fb2 scan chunkimg`；关闭 Global Fuzzer 后同样能做到，证明 SP 管线可独力确认缺陷 |
 | G5 消融表产出且排序合理 | **在 AFC-L 上通过** | `docs/RESULTS.md`——`By G/S` 列显示 DAST 与 SP Fuzzer 各自是承重件：移除任一个都把 SP 管线检出打到精确的 0 |
 | G6 假 SP 死在 PoV 生成阶段 | **通过** | `cimg_parse` 上一个并不存在的 `divide-by-zero` SP，得到的是 `poc_mismatch` / 失败，而不是确认 |
 | G7 delta 配对确实是差分 | **通过** | `tests/test_integration.py::test_delta_pairs_are_actually_differential` —— PoV 崩 `v2`，在 `v1` 上退出码 0 |
+| G8 真实 OSS-Fuzz 项目能被端到端驱动 | **通过** | `scripts/ossfuzz.py`：libyaml 与 cJSON 用官方 harness + 真实 libFuzzer 构建并 fuzz；`tests/test_ossfuzz.py` 固化构建契约与可达性 |
+| G9 覆盖率来自库本身而非只有 harness | **通过** | 修正前 `cov=4`（盲跑），修正后 1408→1591；`benchmarks/ossfuzz/README.md` 记录了对比 |
 
 这些门禁查出（而不是靠人眼发现）八个缺陷，每一个都会静默污染评估，记录在
 `DEVIATIONS.md` D9：误把拦截器帧当归因、Windows 下对 POSIX 路径用 `os.path.basename`、

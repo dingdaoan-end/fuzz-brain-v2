@@ -10,3 +10,6 @@ dist/
 
 # Scratch space used while validating this reproduction
 _probe/
+
+# Real OSS-Fuzz projects: sources are cloned at build time, not vendored.
+benchmarks/ossfuzz/*/upstream/

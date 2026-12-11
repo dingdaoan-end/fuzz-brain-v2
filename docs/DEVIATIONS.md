@@ -47,25 +47,35 @@ blob 构造交给 SP Fuzzer 兜底。
 **对结果的影响**：`AFC-L` 上的命中率远低于论文的 90%，因为论文的多数增益来自模型对约束
 的推理。被复现的是**架构**，不是**智能**。想要论文的数字，必须接一个真模型。
 
-## D3. 没有 libFuzzer，改用自研的覆盖引导引擎
+## D3. 引擎：自研覆盖引导引擎 + 真实 libFuzzer（已部分闭合）
 
 **论文**（§2.1、§3.6、§4）：libFuzzer 配合 ASan/MSan/UBSan 插桩，通过 OSS-Fuzz 驱动。
 
-**本复现**：主机在 WSL2 里是 GCC 15，支持 AddressSanitizer 但不支持
-`-fsanitize=fuzzer`。安装 clang 需要交互式 sudo 密码，而构建环境没有；Docker daemon
-也没有运行。
+**本复现**：两套引擎并存，由目标类型选择。
 
-`runtime/fb_fuzz_engine.c` 实现了一套 AFL 风格的引擎：用
-`-fsanitize-coverage=trace-pc` 做边覆盖（AFL 的 `cur ^ (prev>>1)` 哈希方式），用
-`trace-cmp` 收集比较操作数作为字典（相当于 libFuzzer 的 RedQueen），语料只保留能增加
-覆盖的输入，并在 `__asan_on_error` 里写出崩溃 artifact，因此精确的崩溃 blob 得以保留。
+* **合成基准**（`benchmarks/<target>`）用 `runtime/fb_fuzz_engine.c`——因为它们是散文件，
+  由 TargetBuilder 直接调用编译器构建，而最初的工具链只有 GCC（无 `-fsanitize=fuzzer`）。
+* **真实 OSS-Fuzz 项目**（`benchmarks/ossfuzz/<project>`）用**真正的 libFuzzer**。后来发现
+  本机 WSL2 里其实装了 clang 21，只需补 `libstdc++` 链接路径即可
+  （`--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15`，否则报 `cannot find -lstdc++`）。
+  从 `clang-21` 起 `-fsanitize=fuzzer` 可用，`TargetBuilder.libfuzzer_available()` 会实际编译
+  一次探测，而不是假定。
 
-**保留了什么**：契约——链接一个 `LLVMFuzzerTestOneInput` harness、保留能增加覆盖的
-输入、写出崩溃 artifact、崩溃后重启。
+自研引擎实现的是 AFL 风格：`-fsanitize-coverage=trace-pc` 做边覆盖（AFL 的
+`cur ^ (prev>>1)` 哈希）、`trace-cmp` 收集比较操作数作为字典（libFuzzer 的 RedQueen 等价物）、
+语料只保留能增加覆盖的输入、并在 `__asan_on_error` 里写出崩溃 artifact。
 
-**代价**：没有变异层级调度、没有 value profile、没有熵调度；每秒迭代数低于 libFuzzer。
-若环境里有 clang，`FuzzEngine` 会自动改用 libFuzzer（`fuzz_engine: libfuzzer`），
-因此这项偏差在真正的 OSS-Fuzz 主机上会消失。
+**保留了什么**：契约一致——链接一个 `LLVMFuzzerTestOneInput` harness、保留增加覆盖的输入、
+写出崩溃 artifact、崩溃后重启。
+
+**代价**：合成基准仍用自研引擎，因此它们的 fuzz 参数（`-artifact_dir`/`-seed`）与真实项目的
+libFuzzer（`-artifact_prefix`）不同。`FuzzEngine.run` 依据 `BuildArtifacts.engine_kind` 分派，
+两条路径都有测试覆盖。
+
+**接入真实项目时发现的一个必须踩对的坑**：如果静态库只用 `-fsanitize=address` 构建，
+libFuzzer 只能看到 harness 那一个编译单元的覆盖，实测 `cov=4`——**等于盲跑**。必须给整个
+项目加 `-fsanitize=fuzzer-no-link`。修正后同一目标的覆盖从 4 涨到 1400+。详见
+`benchmarks/ossfuzz/README.md`。
 
 ## D4. 用 SQLite 取代真实的 MongoDB/Redis
 
@@ -119,8 +129,9 @@ Generator、Deduplicator、Context Compressor 四个 prompt 论文完全没印�
 
 ## D8. 明确不做的部分
 
-* **在 OSS-Fuzz 项目上做 RQ4 零日挖掘。** 需要 OSS-Fuzz 的 Docker 后端、真实项目的构建、
-  以及数月预算。仓库里有 Dockerfile 与 `DockerRunner`，但因 daemon 未运行，两者都未验证。
+* **在 OSS-Fuzz 项目上挖零日。** 已接入两个真实项目（libyaml、cJSON）并能端到端跑通，
+  但零日发现不是短时测试能做到的事，见 D11。Docker daemon 未运行，因此走的是
+  WSL2 + 本机 clang，而不是 OSS-Fuzz 官方镜像。
 * **Java / Jazzer**（§5.5 只是顺带提及）。
 * **对任何表格或图表的数值复现。**
 
@@ -152,7 +163,6 @@ Generator、Deduplicator、Context Compressor 四个 prompt 论文完全没印�
    每个不同崩溃一条。
 
 ## D10. 本工具链上 MemorySanitizer 不可用
-
 **论文**（§2.1）：ASan、MSan、UBSan 三者都用。
 
 **本复现**：GCC 没有 `-fsanitize=memory`，MSan 是 clang 的特性。WSL 工具链是 GCC 15，
@@ -163,3 +173,32 @@ Generator、Deduplicator、Context Compressor 四个 prompt 论文完全没印�
 sanitizer（"MemorySanitizer 需要 clang；GCC 没有 -fsanitize=memory …… 请使用
 `--backend docker`"），而不是让 gcc 在深处报 `unrecognized argument to '-fsanitize='`。
 没有基准目标使用 MSan，因此 `docs/RESULTS.md` 中没有任何结论依赖它。
+
+## D11. 在 OSS-Fuzz 项目上测试，但没有复现零日
+
+**论文**（§5.5）：在 19 个 OSS-Fuzz 项目上发现 41 个此前未知的漏洞，26 个获确认、23 个已修复。
+
+**本复现**：接入两个真实上游项目并用官方 harness 跑通了完整管线——
+
+| 项目 | 上游 | harness | 引擎 |
+|---|---|---|---|
+| libyaml | yaml/libyaml | libyaml_parser_fuzzer.c | 真实 libFuzzer |
+| cJSON | DaveGamble/cJSON | cjson_read_fuzzer.c | 真实 libFuzzer |
+
+**没有找到任何新漏洞**，这既不是失败也不是回避：
+
+* 两个项目都被 OSS-Fuzz **持续 fuzz 多年**，Google 的基础设施每天在上面跑数十亿次执行。
+  本环境用单核、几分钟、几百个种子去跑，得到没有崩溃是预期结果。
+* 曾试图用已知 CVE 验证检出能力，也失败了，原因记录在此：cjson-1.7.17 是为
+  CVE-2023-50471 建的，但 60 秒 fuzz 未触发；转而试 CVE-2019-1010239（深层嵌套栈溢出），
+  手工构造 80 万层输入仍不崩——**因为 cJSON v1.7.10 已经有 NESTING_LIMIT**，我最初的
+  版本假设是错的。相应的 ground truth 声明已撤回，	arget.json 里如实写明。
+* 一个诚实的负面结果比一个编造的正例有用。
+
+**因此本目录的实测只能证明管线能在真实项目上工作，不能证明检出能力。** 后者由
+docs/RESULTS.md 的合成语料承担——那里有答案可对。要复现 41 个零日，需要的是论文那样
+的预算与运行时间，不是几分钟。
+
+**保留了什么**：真实的上游代码、真实的 OSS-Fuzz harness、真实的 libFuzzer、真实的覆盖率增长。
+scripts/ossfuzz.py 是可复现入口，加项目只需一个目录 + uild.sh + 	arget.json。
+

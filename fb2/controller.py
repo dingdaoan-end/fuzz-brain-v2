@@ -205,6 +205,14 @@ class Controller:
         if mode == ScanMode.DELTA.value:
             # Delta-Scan analyses the new version; the patch defines the scope (§3.5).
             project = project.with_version("new")
+
+        # A real OSS-Fuzz project materialises its sources during the build (the
+        # build script clones them), so the build has to happen before static
+        # analysis can see any code. `TargetBuilder` caches by source hash, so the
+        # per-worker builds below reuse this one.
+        if project.build is not None:
+            self.builder.build(project, project.fuzzers[0], project.sanitizers[0])
+
         callgraph = self.analyse(project)
         summary.functions = len(callgraph.functions)
 

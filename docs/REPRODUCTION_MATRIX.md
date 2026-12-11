@@ -87,7 +87,9 @@
 | RQ2 困难案例分析（深调用链、掩盖、多字段 PoV） | R\* | `benchmarks/tlsleap`、`bitconf`、`stmask` 分别实现论文点名的三条难度轴 |
 | RQ3 消融：full / w/o DAST / w/o Verifier / w/o Direction / w/o Global / w/o SP | R | `config.py::Ablation`、`fb2 ablate`、`scripts/evaluate.py --ablate` |
 | §5.2 的 `By` 列：每个缺陷由哪一层发现（G=Global，S=SP Fuzzer） | R | `scripts/evaluate.py::summarise` → `by_discovery` | full 运行：**3 个由 G、5 个由 S**；`w/o DAST` 与 `w/o SP Fuzzer` 各为 7 个由 G、**0 个由 S**——见 `docs/RESULTS.md` |
-| RQ4 在 OSS-Fuzz 项目上挖零日 | **N/A** | 需要 OSS-Fuzz Docker 后端与数月预算 |
+| RQ4 在 OSS-Fuzz 项目上挖零日 | **R\*（接入并实测，未复现零日）** | 两个真实上游项目（libyaml、cJSON）已接入并用官方 harness 跑通完整管线，引擎为真实 libFuzzer。**没有发现新漏洞**，且不声称有——见 `DEVIATIONS.md` D11 与 `benchmarks/ossfuzz/README.md` |
+| 用真实上游代码 + 官方 harness 构建（而非散文件） | R | `fuzz.py::BuildScript`、`benchmarks/ossfuzz/*/build.sh`、`scripts/ossfuzz.py` | `tests/test_ossfuzz.py`；libyaml 覆盖从 4 涨到 1486（库插桩前后） |
+| 真实 libFuzzer（`-fsanitize=fuzzer`） | R | `TargetBuilder.libfuzzer_available` + `FuzzEngine.run` 的 libFuzzer 参数分支 | `runs/ossfuzz/*.json` 的 `engine_kind: libfuzzer` 与 `iters`/`peak_cov` |
 
 ## 6. 刻意不做的主张
 
